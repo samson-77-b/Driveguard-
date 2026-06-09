@@ -12,6 +12,7 @@ import { useColors } from "@/hooks/useColors";
 export default function DashboardScreen() {
   const colors = useColors();
   const insets = useSafeAreaInsets();
+  const router = useRouter();
   const { isMonitoring, toggleMonitoring, location, safetyScore, sessionDistance, lastEvent, triggerManualSOS } = useApp();
   const statusPulse = useRef(new Animated.Value(1)).current;
 
