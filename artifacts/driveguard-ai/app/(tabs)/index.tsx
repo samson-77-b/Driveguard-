@@ -13,7 +13,7 @@ export default function DashboardScreen() {
   const colors = useColors();
   const insets = useSafeAreaInsets();
   const router = useRouter();
-  const { isMonitoring, toggleMonitoring, location, safetyScore, sessionDistance, lastEvent, triggerManualSOS } = useApp();
+  const { isMonitoring, toggleMonitoring, location, safetyScore, sessionDistance, lastEvent, startSOSConfirmation } = useApp();
   const statusPulse = useRef(new Animated.Value(1)).current;
 
   useEffect(() => {
@@ -142,7 +142,7 @@ export default function DashboardScreen() {
       )}
 
       <View style={styles.sosContainer}>
-        <SOSButton onPress={triggerManualSOS} size={130} />
+        <SOSButton onPress={startSOSConfirmation} size={130} />
         <Text style={[styles.sosHint, { color: colors.mutedForeground }]}>Hold for emergency SOS</Text>
       </View>
 

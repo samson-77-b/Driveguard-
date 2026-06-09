@@ -49,6 +49,8 @@ interface AppContextType {
   impactForce: number;
   confidence: number;
   countdown: number | null;
+  sosConfirming: boolean;
+  sosCountdown: number | null;
   location: LocationData | null;
   incidents: Incident[];
   contacts: Contact[];
@@ -58,6 +60,9 @@ interface AppContextType {
   lastEvent: Incident | null;
   dismissAlert: () => void;
   confirmSafe: () => void;
+  startSOSConfirmation: () => void;
+  cancelSOS: () => void;
+  dispatchSOSNow: () => void;
   triggerManualSOS: () => void;
   addContact: (contact: Omit<Contact, "id">) => void;
   removeContact: (id: string) => void;
@@ -82,6 +87,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const [impactForce, setImpactForce] = useState(0);
   const [confidence, setConfidence] = useState(0);
   const [countdown, setCountdown] = useState<number | null>(null);
+  const [sosConfirming, setSosConfirming] = useState(false);
+  const [sosCountdown, setSosCountdown] = useState<number | null>(null);
   const [location, setLocation] = useState<LocationData | null>(null);
   const [incidents, setIncidents] = useState<Incident[]>([]);
   const [contacts, setContacts] = useState<Contact[]>([]);
@@ -90,6 +97,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const [sessionDistance, setSessionDistance] = useState(0);
 
   const countdownRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  const sosCountdownRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const locationSubscription = useRef<Location.LocationSubscription | null>(null);
   const accelSubscription = useRef<{ remove: () => void } | null>(null);
   const lastLocation = useRef<LocationData | null>(null);
@@ -273,7 +281,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     setCrashSeverity("none");
   }, []);
 
-  const triggerManualSOS = useCallback(() => {
+  const dispatchSOS = useCallback(() => {
     Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error);
     Speech.speak("SOS activated. Emergency services are being notified.", { language: "en" });
     const incident: Incident = {
@@ -294,11 +302,61 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       saveIncidents(updated);
       return updated;
     });
+    setSosConfirming(false);
+    setSosCountdown(null);
     Alert.alert("SOS Activated", "Emergency contacts have been notified with your GPS location. Call 112 for immediate help.", [
       { text: "Call 112", onPress: () => {} },
       { text: "OK" },
     ]);
   }, []);
+
+  const startSOSConfirmation = useCallback(() => {
+    if (sosCountdownRef.current) {
+      clearInterval(sosCountdownRef.current);
+      sosCountdownRef.current = null;
+    }
+    Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error);
+    Speech.speak("SOS confirmation. You have 10 seconds to cancel. Press I am safe if this is a false alarm.", { language: "en" });
+    setSosConfirming(true);
+    setSosCountdown(10);
+    let remaining = 10;
+    sosCountdownRef.current = setInterval(() => {
+      remaining -= 1;
+      setSosCountdown(remaining);
+      if (remaining <= 0) {
+        clearInterval(sosCountdownRef.current!);
+        sosCountdownRef.current = null;
+        setSosConfirming(false);
+        setSosCountdown(null);
+        dispatchSOS();
+      }
+    }, 1000);
+  }, [dispatchSOS]);
+
+  const cancelSOS = useCallback(() => {
+    if (sosCountdownRef.current) {
+      clearInterval(sosCountdownRef.current);
+      sosCountdownRef.current = null;
+    }
+    setSosConfirming(false);
+    setSosCountdown(null);
+    Speech.speak("SOS cancelled. You are safe.", { language: "en" });
+    Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+  }, []);
+
+  const dispatchSOSNow = useCallback(() => {
+    if (sosCountdownRef.current) {
+      clearInterval(sosCountdownRef.current);
+      sosCountdownRef.current = null;
+    }
+    setSosConfirming(false);
+    setSosCountdown(null);
+    dispatchSOS();
+  }, [dispatchSOS]);
+
+  const triggerManualSOS = useCallback(() => {
+    startSOSConfirmation();
+  }, [startSOSConfirmation]);
 
   const toggleMonitoring = useCallback(async () => {
     if (isMonitoring) {
@@ -352,8 +410,10 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     <AppContext.Provider value={{
       isMonitoring, toggleMonitoring,
       crashDetected, crashSeverity, impactForce, confidence, countdown,
+      sosConfirming, sosCountdown,
       location, incidents, contacts, settings, safetyScore, sessionDistance, lastEvent,
-      dismissAlert, confirmSafe, triggerManualSOS,
+      dismissAlert, confirmSafe,
+      startSOSConfirmation, cancelSOS, dispatchSOSNow, triggerManualSOS,
       addContact, removeContact, updateSettings, clearHistory,
     }}>
       {children}

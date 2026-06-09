@@ -15,6 +15,7 @@ import { SafeAreaProvider } from "react-native-safe-area-context";
 
 import { ErrorBoundary } from "@/components/ErrorBoundary";
 import { EmergencyModal } from "@/components/EmergencyModal";
+import { SOSCountdownModal } from "@/components/SOSCountdownModal";
 import { AppProvider } from "@/context/AppContext";
 
 SplashScreen.preventAutoHideAsync();
@@ -31,6 +32,7 @@ function RootLayoutNav() {
         <Stack.Screen name="bystander" options={{ headerShown: false }} />
       </Stack>
       <EmergencyModal />
+      <SOSCountdownModal />
     </>
   );
 }
