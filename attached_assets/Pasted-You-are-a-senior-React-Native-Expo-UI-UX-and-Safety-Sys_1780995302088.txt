@@ -1,0 +1,155 @@
+You are a senior React Native, Expo, UI/UX, and Safety Systems engineer.
+I am building a mobile application called DriveGuard AI. The app is designed to automatically detect road accidents, assist victims and bystanders, notify emergency contacts, and provide emergency guidance until help arrives.
+Current Features:
+Crash detection using accelerometer and gyroscope
+SOS emergency button
+Emergency contacts
+Nearby hospitals and police stations
+Emergency guides
+Voice guidance
+Multi-language support (English, Hindi, Telugu)
+Detection sensitivity settings
+Countdown before alert dispatch
+Your task is to transform this MVP into a professional production-ready application.
+Design Requirements
+Premium modern UI
+Dark emergency-response theme
+Smooth animations
+Glassmorphism cards
+Modern emergency dashboard
+Better spacing and typography
+Professional icons
+Responsive layouts for all screen sizes
+Dashboard Improvements
+Add:
+Live speed display
+GPS status
+Battery percentage
+Network status
+Monitoring status card
+Driving session statistics
+Last detected event
+Safety score
+AI Crash Detection
+Create:
+AI-based accident severity prediction
+Categories:
+Minor Impact
+Moderate Impact
+Severe Crash
+Critical Accident
+Use:
+Accelerometer
+Gyroscope
+Vehicle speed
+Impact force
+Display confidence percentage.
+Emergency Workflow
+When a crash is detected:
+Trigger alarm sound
+Start countdown
+Speak emergency message
+Ask:
+Are you conscious?
+Do you need help?
+Automatically:
+Send GPS location
+Notify emergency contacts
+Call emergency services
+Share live tracking link
+Nearby Services
+Replace dummy data with real APIs.
+Use:
+Mappls API (India)
+OpenStreetMap fallback
+Display:
+Real hospitals
+Police stations
+Trauma centers
+Ambulance services
+Include:
+Distance
+ETA
+Directions button
+Call button
+Emergency Guides
+Create detailed guides for:
+Heavy Bleeding
+Fractures
+CPR
+Vehicle Fire
+Cardiac Arrest
+Burns
+Drowning
+Electric Shock
+Include:
+Text instructions
+Voice instructions
+Step-by-step cards
+Illustrations
+Accident Evidence System
+When a severe crash occurs:
+Record video automatically
+Save GPS coordinates
+Save timestamp
+Store sensor data
+Create incident report
+Generate PDF report.
+Bystander Mode
+Allow users to:
+Report accidents
+Upload photos
+Share live location
+Request ambulance
+Request police assistance
+History Page
+Store:
+All incidents
+Alerts sent
+Locations
+Emergency calls
+Reports generated
+Settings Page
+Add:
+Theme selection
+Emergency message customization
+Contact management
+Detection sensitivity
+Language settings
+Voice settings
+Privacy controls
+Architecture
+Use:
+React Native
+Expo SDK latest
+TypeScript
+Expo Router
+Zustand
+AsyncStorage
+React Native Maps
+Mappls API
+Expo Location
+Expo Sensors
+Expo Speech
+Firebase Authentication
+Firebase Firestore
+Firebase Cloud Messaging
+Performance
+Optimized battery usage
+Background monitoring
+Offline support
+Fast startup
+Error handling
+Production-ready architecture
+Deliverables
+Provide:
+Complete folder structure
+Component structure
+Navigation structure
+State management architecture
+Database schema
+API integrations
+Full source code
+Production deployment steps
+Play Store publishing checklist
+Build it as a startup-grade application suitable for hackathons, investors, government partnerships, and commercial deployment.
