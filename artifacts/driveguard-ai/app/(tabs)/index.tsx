@@ -1,5 +1,6 @@
 import { MaterialCommunityIcons } from "@expo/vector-icons";
 import * as Haptics from "expo-haptics";
+import { useRouter } from "expo-router";
 import React, { useEffect, useRef } from "react";
 import { Animated, Platform, ScrollView, StyleSheet, Switch, Text, TouchableOpacity, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -145,15 +146,15 @@ export default function DashboardScreen() {
       </View>
 
       <View style={styles.quickActions}>
-        <TouchableOpacity style={[styles.quickBtn, { backgroundColor: colors.card, borderColor: colors.border }]} onPress={() => {}}>
+        <TouchableOpacity style={[styles.quickBtn, { backgroundColor: colors.card, borderColor: colors.border }]} onPress={() => router.push("/(tabs)/nearby")}>
           <MaterialCommunityIcons name="hospital-marker" size={22} color={colors.primary} />
           <Text style={[styles.quickBtnText, { color: colors.foreground }]}>Nearby</Text>
         </TouchableOpacity>
-        <TouchableOpacity style={[styles.quickBtn, { backgroundColor: colors.card, borderColor: colors.border }]} onPress={() => {}}>
+        <TouchableOpacity style={[styles.quickBtn, { backgroundColor: colors.card, borderColor: colors.border }]} onPress={() => router.push("/(tabs)/guides")}>
           <MaterialCommunityIcons name="book-open-variant" size={22} color={colors.accent} />
           <Text style={[styles.quickBtnText, { color: colors.foreground }]}>Guides</Text>
         </TouchableOpacity>
-        <TouchableOpacity style={[styles.quickBtn, { backgroundColor: colors.card, borderColor: colors.border }]} onPress={() => {}}>
+        <TouchableOpacity style={[styles.quickBtn, { backgroundColor: colors.card, borderColor: colors.border }]} onPress={() => router.push("/bystander")}>
           <MaterialCommunityIcons name="account-group" size={22} color={colors.warning} />
           <Text style={[styles.quickBtnText, { color: colors.foreground }]}>Bystander</Text>
         </TouchableOpacity>

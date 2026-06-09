@@ -28,6 +28,7 @@ function RootLayoutNav() {
         <Stack.Screen name="(tabs)" options={{ headerShown: false }} />
         <Stack.Screen name="settings" options={{ headerShown: false }} />
         <Stack.Screen name="guide/[id]" options={{ headerShown: false }} />
+        <Stack.Screen name="bystander" options={{ headerShown: false }} />
       </Stack>
       <EmergencyModal />
     </>

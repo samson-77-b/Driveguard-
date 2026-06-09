@@ -1,9 +1,12 @@
 import { MaterialCommunityIcons } from "@expo/vector-icons";
-import React, { useEffect, useState } from "react";
-import { ActivityIndicator, Linking, Platform, ScrollView, StyleSheet, Text, TouchableOpacity, View } from "react-native";
+import * as Location from "expo-location";
+import React, { useCallback, useEffect, useState } from "react";
+import {
+  ActivityIndicator, Linking, Platform, ScrollView,
+  StyleSheet, Text, TouchableOpacity, View,
+} from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { GlassCard } from "@/components/GlassCard";
-import { useApp } from "@/context/AppContext";
 import { useColors } from "@/hooks/useColors";
 
 interface NearbyPlace {
@@ -19,15 +22,6 @@ interface NearbyPlace {
 
 type Category = "all" | "hospital" | "police" | "fire" | "pharmacy";
 
-const MOCK_PLACES: NearbyPlace[] = [
-  { id: "1", name: "City General Hospital", type: "hospital", distance: 1.2, address: "Main Road, City Center", lat: 0, lon: 0, phone: "18001234567" },
-  { id: "2", name: "Apollo Clinic", type: "hospital", distance: 2.4, address: "Park Street, Downtown", lat: 0, lon: 0, phone: "18001234568" },
-  { id: "3", name: "Central Police Station", type: "police", distance: 0.8, address: "MG Road, City Center", lat: 0, lon: 0, phone: "100" },
-  { id: "4", name: "Traffic Police HQ", type: "police", distance: 3.1, address: "Ring Road, Outer Zone", lat: 0, lon: 0, phone: "100" },
-  { id: "5", name: "Fire & Rescue Station", type: "fire", distance: 1.7, address: "Industrial Area, North Zone", lat: 0, lon: 0, phone: "101" },
-  { id: "6", name: "MedPlus Pharmacy", type: "pharmacy", distance: 0.3, address: "Near Bus Stand, Market Area", lat: 0, lon: 0, phone: "18001234569" },
-];
-
 const CATEGORY_CONFIG = {
   hospital: { icon: "hospital-building" as const, label: "Hospital", color: "#FF3B30" },
   police: { icon: "police-badge" as const, label: "Police", color: "#0A84FF" },
@@ -35,91 +29,138 @@ const CATEGORY_CONFIG = {
   pharmacy: { icon: "pharmacy" as const, label: "Pharmacy", color: "#30D158" },
 };
 
-function haversine(lat1: number, lon1: number, lat2: number, lon2: number) {
+function haversineKm(lat1: number, lon1: number, lat2: number, lon2: number) {
   const R = 6371;
   const dLat = ((lat2 - lat1) * Math.PI) / 180;
   const dLon = ((lon2 - lon1) * Math.PI) / 180;
-  const a = Math.sin(dLat / 2) ** 2 + Math.cos((lat1 * Math.PI) / 180) * Math.cos((lat2 * Math.PI) / 180) * Math.sin(dLon / 2) ** 2;
+  const a =
+    Math.sin(dLat / 2) ** 2 +
+    Math.cos((lat1 * Math.PI) / 180) * Math.cos((lat2 * Math.PI) / 180) * Math.sin(dLon / 2) ** 2;
   return R * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+}
+
+async function fetchOverpass(lat: number, lon: number, radiusM: number): Promise<NearbyPlace[]> {
+  const query = `[out:json][timeout:20];(
+    node["amenity"="hospital"](around:${radiusM},${lat},${lon});
+    node["amenity"="clinic"](around:${radiusM},${lat},${lon});
+    node["amenity"="police"](around:${radiusM},${lat},${lon});
+    node["amenity"="fire_station"](around:${radiusM},${lat},${lon});
+    node["amenity"="pharmacy"](around:${radiusM},${lat},${lon});
+    way["amenity"="hospital"](around:${radiusM},${lat},${lon});
+    way["amenity"="police"](around:${radiusM},${lat},${lon});
+  );out center;`;
+  const res = await fetch(`https://overpass-api.de/api/interpreter?data=${encodeURIComponent(query)}`);
+  if (!res.ok) throw new Error("Overpass API error");
+  const data = await res.json();
+  if (!data.elements?.length) return [];
+  return (data.elements as any[])
+    .filter((el) => el.tags?.name)
+    .map((el) => {
+      const elLat: number = el.lat ?? el.center?.lat ?? lat;
+      const elLon: number = el.lon ?? el.center?.lon ?? lon;
+      const amenity: string = el.tags.amenity ?? "";
+      const type: NearbyPlace["type"] =
+        amenity === "hospital" || amenity === "clinic" ? "hospital" :
+        amenity === "police" ? "police" :
+        amenity === "fire_station" ? "fire" : "pharmacy";
+      const street = el.tags["addr:street"] ?? "";
+      const city = el.tags["addr:city"] ?? "";
+      const address = [street, city].filter(Boolean).join(", ") || "See on map";
+      return {
+        id: String(el.id),
+        name: el.tags.name as string,
+        type,
+        distance: haversineKm(lat, lon, elLat, elLon),
+        address,
+        lat: elLat,
+        lon: elLon,
+        phone: el.tags.phone ?? el.tags["contact:phone"],
+      } satisfies NearbyPlace;
+    })
+    .sort((a, b) => a.distance - b.distance)
+    .slice(0, 25);
 }
 
 export default function NearbyScreen() {
   const colors = useColors();
   const insets = useSafeAreaInsets();
-  const { location } = useApp();
   const [places, setPlaces] = useState<NearbyPlace[]>([]);
   const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+  const [locationCoords, setLocationCoords] = useState<{ lat: number; lon: number } | null>(null);
   const [selected, setSelected] = useState<Category>("all");
   const topPad = Platform.OS === "web" ? 67 : insets.top;
 
-  useEffect(() => {
-    fetchNearby();
-  }, [location]);
-
-  const fetchNearby = async () => {
+  const requestAndFetch = useCallback(async () => {
     setLoading(true);
+    setError(null);
     try {
-      if (location && Platform.OS !== "web") {
-        const { latitude, longitude } = location;
-        const query = `[out:json][timeout:15];(node["amenity"~"hospital|police|fire_station|pharmacy"](around:5000,${latitude},${longitude}););out center;`;
-        const res = await fetch(`https://overpass-api.de/api/interpreter?data=${encodeURIComponent(query)}`);
-        const data = await res.json();
-        if (data.elements?.length > 0) {
-          const fetched: NearbyPlace[] = data.elements
-            .filter((el: any) => el.tags?.name)
-            .slice(0, 20)
-            .map((el: any) => {
-              const lat = el.lat ?? el.center?.lat ?? 0;
-              const lon = el.lon ?? el.center?.lon ?? 0;
-              const amenity = el.tags.amenity;
-              const type: NearbyPlace["type"] = amenity === "hospital" || amenity === "clinic" ? "hospital" :
-                amenity === "police" ? "police" :
-                amenity === "fire_station" ? "fire" : "pharmacy";
-              return {
-                id: el.id.toString(),
-                name: el.tags.name,
-                type,
-                distance: haversine(latitude, longitude, lat, lon),
-                address: [el.tags["addr:street"], el.tags["addr:city"]].filter(Boolean).join(", ") || "Nearby",
-                lat, lon,
-                phone: el.tags.phone,
-              };
-            })
-            .sort((a: NearbyPlace, b: NearbyPlace) => a.distance - b.distance);
-          setPlaces(fetched);
+      let lat: number;
+      let lon: number;
+
+      if (Platform.OS === "web") {
+        const pos = await new Promise<GeolocationPosition>((resolve, reject) =>
+          navigator.geolocation.getCurrentPosition(resolve, reject, { timeout: 8000 })
+        );
+        lat = pos.coords.latitude;
+        lon = pos.coords.longitude;
+      } else {
+        const { status } = await Location.requestForegroundPermissionsAsync();
+        if (status !== "granted") {
+          setError("Location permission denied. Please enable location access in Settings to find nearby services.");
           setLoading(false);
           return;
         }
+        const pos = await Location.getCurrentPositionAsync({ accuracy: Location.Accuracy.Balanced });
+        lat = pos.coords.latitude;
+        lon = pos.coords.longitude;
       }
-      await new Promise(r => setTimeout(r, 600));
-      setPlaces(MOCK_PLACES);
-    } catch {
-      setPlaces(MOCK_PLACES);
+
+      setLocationCoords({ lat, lon });
+
+      // Try with 5 km radius, expand to 10 km if sparse
+      let results = await fetchOverpass(lat, lon, 5000);
+      if (results.length < 4) {
+        results = await fetchOverpass(lat, lon, 10000);
+      }
+
+      if (results.length === 0) {
+        setError("No services found within 10 km of your location.");
+      } else {
+        setPlaces(results);
+      }
+    } catch (err: any) {
+      setError("Could not load nearby services. Check your internet connection and try again.");
     } finally {
       setLoading(false);
     }
-  };
+  }, []);
 
-  const filtered = selected === "all" ? places : places.filter(p => p.type === selected);
+  useEffect(() => {
+    requestAndFetch();
+  }, [requestAndFetch]);
+
+  const filtered = selected === "all" ? places : places.filter((p) => p.type === selected);
 
   const openMaps = (p: NearbyPlace) => {
-    const url = Platform.OS === "ios"
-      ? `maps:?q=${p.name}&ll=${p.lat},${p.lon}`
-      : `geo:${p.lat},${p.lon}?q=${encodeURIComponent(p.name)}`;
-    Linking.openURL(url).catch(() => {
-      Linking.openURL(`https://maps.google.com/?q=${p.lat},${p.lon}`);
-    });
+    const url =
+      Platform.OS === "ios"
+        ? `maps:?q=${encodeURIComponent(p.name)}&ll=${p.lat},${p.lon}`
+        : `geo:${p.lat},${p.lon}?q=${encodeURIComponent(p.name)}`;
+    Linking.openURL(url).catch(() =>
+      Linking.openURL(`https://maps.google.com/?q=${p.lat},${p.lon}`)
+    );
   };
 
   const callPlace = (p: NearbyPlace) => {
-    if (p.phone) Linking.openURL(`tel:${p.phone}`);
+    if (p.phone) Linking.openURL(`tel:${p.phone.replace(/\s/g, "")}`);
   };
 
-  const categories: { key: Category; label: string; icon: any }[] = [
+  const categories: { key: Category; label: string; icon: keyof typeof CATEGORY_CONFIG | "map-marker-multiple" }[] = [
     { key: "all", label: "All", icon: "map-marker-multiple" },
-    { key: "hospital", label: "Hospital", icon: "hospital-building" },
-    { key: "police", label: "Police", icon: "police-badge" },
-    { key: "fire", label: "Fire", icon: "fire-truck" },
+    { key: "hospital", label: "Hospital", icon: "hospital" },
+    { key: "police", label: "Police", icon: "police" },
+    { key: "fire", label: "Fire", icon: "fire" },
     { key: "pharmacy", label: "Pharmacy", icon: "pharmacy" },
   ];
 
@@ -130,92 +171,156 @@ export default function NearbyScreen() {
       showsVerticalScrollIndicator={false}
     >
       <View style={styles.headerRow}>
-        <Text style={[styles.title, { color: colors.foreground }]}>Nearby Services</Text>
-        <TouchableOpacity onPress={fetchNearby}>
-          <MaterialCommunityIcons name="refresh" size={22} color={colors.mutedForeground} />
+        <View>
+          <Text style={[styles.title, { color: colors.foreground }]}>Nearby Services</Text>
+          {locationCoords ? (
+            <Text style={[styles.locationInfo, { color: colors.accent }]}>
+              GPS: {locationCoords.lat.toFixed(4)}, {locationCoords.lon.toFixed(4)}
+            </Text>
+          ) : (
+            <Text style={[styles.locationInfo, { color: colors.mutedForeground }]}>
+              Getting your location…
+            </Text>
+          )}
+        </View>
+        <TouchableOpacity
+          style={[styles.refreshBtn, { backgroundColor: colors.card, borderColor: colors.border }]}
+          onPress={requestAndFetch}
+        >
+          <MaterialCommunityIcons name="refresh" size={20} color={colors.foreground} />
         </TouchableOpacity>
       </View>
 
-      {location ? (
-        <Text style={[styles.locationInfo, { color: colors.accent }]}>
-          GPS: {location.latitude.toFixed(4)}, {location.longitude.toFixed(4)}
-        </Text>
-      ) : (
-        <Text style={[styles.locationInfo, { color: colors.warning }]}>Enable monitoring for accurate results</Text>
-      )}
-
+      {/* Category filter */}
       <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.filterScroll} contentContainerStyle={styles.filterRow}>
-        {categories.map(cat => (
+        {categories.map((cat) => (
           <TouchableOpacity
             key={cat.key}
-            style={[styles.filterChip, { backgroundColor: selected === cat.key ? colors.primary : colors.card, borderColor: selected === cat.key ? colors.primary : colors.border }]}
+            style={[styles.filterChip, {
+              backgroundColor: selected === cat.key ? colors.primary : colors.card,
+              borderColor: selected === cat.key ? colors.primary : colors.border,
+            }]}
             onPress={() => setSelected(cat.key)}
           >
-            <MaterialCommunityIcons name={cat.icon} size={14} color={selected === cat.key ? "#FFFFFF" : colors.mutedForeground} />
-            <Text style={[styles.filterChipText, { color: selected === cat.key ? "#FFFFFF" : colors.mutedForeground }]}>{cat.label}</Text>
+            <MaterialCommunityIcons
+              name={cat.icon as any}
+              size={14}
+              color={selected === cat.key ? "#FFFFFF" : colors.mutedForeground}
+            />
+            <Text style={[styles.filterChipText, { color: selected === cat.key ? "#FFFFFF" : colors.mutedForeground }]}>
+              {cat.label}
+            </Text>
           </TouchableOpacity>
         ))}
       </ScrollView>
 
       {loading ? (
-        <View style={styles.loadingContainer}>
+        <View style={styles.centeredState}>
           <ActivityIndicator color={colors.primary} size="large" />
-          <Text style={[styles.loadingText, { color: colors.mutedForeground }]}>Finding nearby services…</Text>
+          <Text style={[styles.stateText, { color: colors.mutedForeground }]}>
+            Finding nearby services…
+          </Text>
+          <Text style={[styles.stateSubtext, { color: colors.mutedForeground }]}>
+            Using your GPS location
+          </Text>
         </View>
+      ) : error ? (
+        <GlassCard style={styles.errorCard}>
+          <MaterialCommunityIcons name="map-marker-off" size={36} color={colors.primary} />
+          <Text style={[styles.errorTitle, { color: colors.foreground }]}>Location Unavailable</Text>
+          <Text style={[styles.errorText, { color: colors.mutedForeground }]}>{error}</Text>
+          <TouchableOpacity
+            style={[styles.retryBtn, { backgroundColor: colors.primary }]}
+            onPress={requestAndFetch}
+          >
+            <MaterialCommunityIcons name="refresh" size={16} color="#FFFFFF" />
+            <Text style={styles.retryBtnText}>Try Again</Text>
+          </TouchableOpacity>
+        </GlassCard>
       ) : filtered.length === 0 ? (
-        <GlassCard style={styles.emptyCard}>
-          <MaterialCommunityIcons name="map-marker-off" size={36} color={colors.mutedForeground} />
-          <Text style={[styles.emptyText, { color: colors.mutedForeground }]}>No results found nearby</Text>
+        <GlassCard style={styles.errorCard}>
+          <MaterialCommunityIcons name="filter-off" size={36} color={colors.mutedForeground} />
+          <Text style={[styles.errorTitle, { color: colors.foreground }]}>
+            No {selected === "all" ? "" : selected} services found
+          </Text>
+          <TouchableOpacity
+            style={[styles.retryBtn, { backgroundColor: colors.muted }]}
+            onPress={() => setSelected("all")}
+          >
+            <Text style={[styles.retryBtnText, { color: colors.foreground }]}>Show All</Text>
+          </TouchableOpacity>
         </GlassCard>
       ) : (
-        filtered.map(place => {
-          const config = CATEGORY_CONFIG[place.type];
-          const etaMin = Math.round((place.distance / 30) * 60);
-          return (
-            <GlassCard key={place.id} style={styles.placeCard}>
-              <View style={styles.placeHeader}>
-                <View style={[styles.placeIcon, { backgroundColor: config.color + "20" }]}>
-                  <MaterialCommunityIcons name={config.icon} size={22} color={config.color} />
+        <>
+          <Text style={[styles.resultsLabel, { color: colors.mutedForeground }]}>
+            {filtered.length} result{filtered.length !== 1 ? "s" : ""} near you
+          </Text>
+          {filtered.map((place) => {
+            const config = CATEGORY_CONFIG[place.type];
+            const etaMin = Math.max(1, Math.round((place.distance / 30) * 60));
+            return (
+              <GlassCard key={place.id} style={styles.placeCard}>
+                <View style={styles.placeHeader}>
+                  <View style={[styles.placeIcon, { backgroundColor: config.color + "20" }]}>
+                    <MaterialCommunityIcons name={config.icon} size={22} color={config.color} />
+                  </View>
+                  <View style={styles.placeInfo}>
+                    <Text style={[styles.placeName, { color: colors.foreground }]} numberOfLines={1}>
+                      {place.name}
+                    </Text>
+                    <Text style={[styles.placeAddress, { color: colors.mutedForeground }]} numberOfLines={1}>
+                      {place.address}
+                    </Text>
+                  </View>
                 </View>
-                <View style={styles.placeInfo}>
-                  <Text style={[styles.placeName, { color: colors.foreground }]} numberOfLines={1}>{place.name}</Text>
-                  <Text style={[styles.placeAddress, { color: colors.mutedForeground }]} numberOfLines={1}>{place.address}</Text>
-                </View>
-              </View>
-              <View style={styles.placeStats}>
-                <View style={styles.placeStat}>
-                  <MaterialCommunityIcons name="map-marker" size={14} color={colors.mutedForeground} />
-                  <Text style={[styles.placeStatText, { color: colors.foreground }]}>{place.distance.toFixed(1)} km</Text>
-                </View>
-                <View style={styles.placeStat}>
-                  <MaterialCommunityIcons name="clock-outline" size={14} color={colors.mutedForeground} />
-                  <Text style={[styles.placeStatText, { color: colors.foreground }]}>{etaMin} min ETA</Text>
-                </View>
-                <View style={styles.placeActions}>
-                  {place.phone && (
-                    <TouchableOpacity style={[styles.actionBtn, { backgroundColor: colors.accent + "20" }]} onPress={() => callPlace(place)}>
-                      <MaterialCommunityIcons name="phone" size={16} color={colors.accent} />
+                <View style={styles.placeFooter}>
+                  <View style={styles.placeStat}>
+                    <MaterialCommunityIcons name="map-marker" size={14} color={colors.mutedForeground} />
+                    <Text style={[styles.placeStatText, { color: colors.foreground }]}>
+                      {place.distance < 1 ? `${Math.round(place.distance * 1000)} m` : `${place.distance.toFixed(1)} km`}
+                    </Text>
+                  </View>
+                  <View style={styles.placeStat}>
+                    <MaterialCommunityIcons name="clock-outline" size={14} color={colors.mutedForeground} />
+                    <Text style={[styles.placeStatText, { color: colors.foreground }]}>{etaMin} min</Text>
+                  </View>
+                  <View style={styles.placeActions}>
+                    {place.phone && (
+                      <TouchableOpacity
+                        style={[styles.actionBtn, { backgroundColor: colors.accent + "20" }]}
+                        onPress={() => callPlace(place)}
+                      >
+                        <MaterialCommunityIcons name="phone" size={16} color={colors.accent} />
+                      </TouchableOpacity>
+                    )}
+                    <TouchableOpacity
+                      style={[styles.actionBtn, { backgroundColor: colors.primary + "20" }]}
+                      onPress={() => openMaps(place)}
+                    >
+                      <MaterialCommunityIcons name="directions" size={16} color={colors.primary} />
                     </TouchableOpacity>
-                  )}
-                  <TouchableOpacity style={[styles.actionBtn, { backgroundColor: colors.primary + "20" }]} onPress={() => openMaps(place)}>
-                    <MaterialCommunityIcons name="directions" size={16} color={colors.primary} />
-                  </TouchableOpacity>
+                  </View>
                 </View>
-              </View>
-            </GlassCard>
-          );
-        })
+              </GlassCard>
+            );
+          })}
+        </>
       )}
 
+      {/* Emergency numbers always visible */}
       <GlassCard style={styles.emergencyCard} elevated>
         <Text style={[styles.emergencyTitle, { color: colors.foreground }]}>Emergency Numbers</Text>
-        {[
+        {([
           { label: "Police", number: "100", icon: "police-badge", color: "#0A84FF" },
           { label: "Fire", number: "101", icon: "fire-truck", color: "#FF9500" },
-          { label: "Ambulance", number: "108", icon: "ambulance", color: colors.primary },
+          { label: "Ambulance", number: "108", icon: "ambulance", color: "#FF3B30" },
           { label: "Emergency", number: "112", icon: "phone-alert", color: "#D00000" },
-        ].map(em => (
-          <TouchableOpacity key={em.number} style={styles.emergencyRow} onPress={() => Linking.openURL(`tel:${em.number}`)}>
+        ] as const).map((em) => (
+          <TouchableOpacity
+            key={em.number}
+            style={styles.emergencyRow}
+            onPress={() => Linking.openURL(`tel:${em.number}`)}
+          >
             <View style={[styles.emIcon, { backgroundColor: em.color + "20" }]}>
               <MaterialCommunityIcons name={em.icon as any} size={18} color={em.color} />
             </View>
@@ -232,24 +337,30 @@ export default function NearbyScreen() {
 const styles = StyleSheet.create({
   container: { flex: 1 },
   content: { paddingHorizontal: 16, gap: 12 },
-  headerRow: { flexDirection: "row", justifyContent: "space-between", alignItems: "center", marginBottom: 2 },
+  headerRow: { flexDirection: "row", justifyContent: "space-between", alignItems: "flex-start" },
   title: { fontSize: 22, fontFamily: "Inter_700Bold" },
-  locationInfo: { fontSize: 12, fontFamily: "Inter_400Regular" },
+  locationInfo: { fontSize: 12, fontFamily: "Inter_400Regular", marginTop: 2 },
+  refreshBtn: { width: 40, height: 40, borderRadius: 12, alignItems: "center", justifyContent: "center", borderWidth: 1 },
   filterScroll: { marginHorizontal: -16 },
   filterRow: { paddingHorizontal: 16, gap: 8 },
   filterChip: { flexDirection: "row", alignItems: "center", gap: 6, paddingHorizontal: 14, paddingVertical: 8, borderRadius: 20, borderWidth: 1 },
   filterChipText: { fontSize: 13, fontFamily: "Inter_600SemiBold" },
-  loadingContainer: { alignItems: "center", paddingVertical: 40, gap: 12 },
-  loadingText: { fontSize: 14, fontFamily: "Inter_400Regular" },
-  emptyCard: { alignItems: "center", gap: 12, paddingVertical: 32 },
-  emptyText: { fontSize: 14, fontFamily: "Inter_400Regular" },
+  centeredState: { alignItems: "center", paddingVertical: 48, gap: 12 },
+  stateText: { fontSize: 15, fontFamily: "Inter_500Medium" },
+  stateSubtext: { fontSize: 13, fontFamily: "Inter_400Regular" },
+  errorCard: { alignItems: "center", gap: 12, paddingVertical: 28 },
+  errorTitle: { fontSize: 16, fontFamily: "Inter_600SemiBold" },
+  errorText: { fontSize: 13, fontFamily: "Inter_400Regular", textAlign: "center", lineHeight: 20 },
+  retryBtn: { flexDirection: "row", alignItems: "center", gap: 8, paddingHorizontal: 20, paddingVertical: 12, borderRadius: 12 },
+  retryBtnText: { fontSize: 14, fontFamily: "Inter_600SemiBold", color: "#FFFFFF" },
+  resultsLabel: { fontSize: 12, fontFamily: "Inter_400Regular", marginTop: -4 },
   placeCard: { gap: 10 },
   placeHeader: { flexDirection: "row", alignItems: "center", gap: 12 },
-  placeIcon: { width: 44, height: 44, borderRadius: 12, alignItems: "center", justifyContent: "center" },
+  placeIcon: { width: 44, height: 44, borderRadius: 12, alignItems: "center", justifyContent: "center", flexShrink: 0 },
   placeInfo: { flex: 1 },
   placeName: { fontSize: 15, fontFamily: "Inter_600SemiBold" },
   placeAddress: { fontSize: 12, fontFamily: "Inter_400Regular", marginTop: 2 },
-  placeStats: { flexDirection: "row", alignItems: "center", gap: 12 },
+  placeFooter: { flexDirection: "row", alignItems: "center", gap: 12 },
   placeStat: { flexDirection: "row", alignItems: "center", gap: 4 },
   placeStatText: { fontSize: 13, fontFamily: "Inter_500Medium" },
   placeActions: { flexDirection: "row", gap: 8, marginLeft: "auto" },
